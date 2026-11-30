@@ -3,3 +3,6 @@ dist/
 .env
 .DS_Store
 *.log
+
+# Llaves SSH de AWS: nunca al repo
+*.pem

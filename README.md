@@ -1,92 +1,103 @@
-# Golden-Oddjobs
+# Golden-Oddjobs · frontend
 
-Plataforma que conecta a personas que necesitan una aplicación (móvil, web o de escritorio) con desarrolladores que quieren construirla. Proyecto desarrollado para el ramo **Desarrollo Cloud Native I (DSY1107)** — Duoc UC.
+SPA de **Golden-Oddjobs**, un marketplace donde un solicitante publica la app que necesita, un desarrollador la construye y el pago desbloquea la descarga. Hay un panel por rol: Solicitante, Desarrollador y Admin.
 
-## Descripción
+> Documentación del sistema completo (contexto, requerimientos, historias de usuario, flujos y C4 nivel 2) en [`ms-goldenoddjobs-bff/docs`](https://github.com/golden-oddjobs/ms-goldenoddjobs-bff/tree/main/docs).
+>
+> Proyecto del ramo **Desarrollo Cloud Native I (DSY1107)**, Duoc UC.
 
-Un **Solicitante** publica lo que necesita, uno o varios **Desarrolladores** se postulan con un precio, el Solicitante elige con quién trabajar y negocian los detalles por chat. El sistema emula un pago dividido en dos partes (50% al iniciar el desarrollo, 50% + propina al finalizar). Un **Admin** supervisa el estado general de la plataforma.
+**Stack:** React 18, Vite 5, Tailwind 3, React Router 6, Axios, `react-oidc-context` / `oidc-client-ts` (login) y `amazon-cognito-identity-js` (registro) · **Corre en:** Vercel.
 
-### Roles
+## Qué puede hacer cada rol
 
-| Rol | Puede hacer |
+| Panel | Funciones |
 |---|---|
-| **Solicitante** | Publicar solicitudes, ver el estado de sus solicitudes, ver quién se postuló y a qué precio, contactar al desarrollador elegido |
-| **Desarrollador** | Configurar su stack/skills, ver solicitudes disponibles, postularse con un precio |
-| **Admin** | Ver todas las solicitudes de la plataforma, sin filtro por dueño |
+| `/solicitante` | Publicar solicitudes y ver su estado. **Pagar y desbloquear** las entregadas, **descargar** las pagadas y ver **Mis compras** |
+| `/desarrollador` | Ver solicitudes disponibles, **aceptar** encargos y marcarlos como **entregados** |
+| `/admin` | Ver todas las solicitudes, **generar informes** por correo y revisar la **Auditoría** (filtros por día, usuario y tipo, con "Cargar más") |
 
-El registro es **self-service**: cualquiera puede crear una cuenta y elegir si es Solicitante o Desarrollador. El rol de Admin nunca es autoasignable — se crea siempre a mano.
-
-## Arquitectura
+## C3: componentes
 
 ```mermaid
-flowchart LR
-    A["React SPA<br/>react-oidc-context"] -- "OAuth2 / OIDC + PKCE" --> B["Amazon Cognito<br/>User Pool + Groups"]
-    A -- "JWT" --> C["API Gateway<br/>JWT Authorizer + CORS"]
-    B -. "valida JWT" .-> C
-    C --> D["ms-goldenoddjobs-solicitudes<br/>Spring Boot"]
-    C --> E["ms-goldenoddjobs-usuarios<br/>Spring Boot"]
-    D --> F[("Supabase<br/>PostgreSQL")]
-    E --> G[("DynamoDB")]
+flowchart TB
+    U["👤 Usuario"] --> APP
+
+    subgraph SPA["frontend-golden-oddjobs · React 18 + Vite"]
+        APP["App.jsx<br/><i>[Router]</i><br/>rutas por rol"]
+        subgraph AUTH["src/auth"]
+            OIDC["oidcConfig.js<br/><i>Hosted UI + PKCE</i>"]
+            PR["ProtectedRoute.jsx<br/><i>exige grupo → /no-autorizado</i>"]
+            RO["roles.js · cognitoPool.js · cognitoLogout.js"]
+        end
+        subgraph PAGES["src/pages"]
+            LG["Login · Register · ConfirmRegistration · Callback · Unauthorized"]
+            DR["DashboardRequester<br/><i>crear, pagar, descargar, mis compras</i>"]
+            DD["DashboardDeveloper<br/><i>disponibles, aceptar, entregar</i>"]
+            DA["DashboardAdmin<br/><i>todas, informes, auditoría</i>"]
+        end
+        subgraph COMP["src/components"]
+            PD["PaymentDialog<br/><i>POST /api/pagos</i>"]
+            AP["AuditPanel<br/><i>GET /api/audit</i>"]
+            RP["ReportsPanel<br/><i>/api/informes</i>"]
+            SB["StatusBadge · DashboardLayout"]
+        end
+        HK["hooks/useFollowUps<br/><i>refrescos a 3, 8 y 15 s</i>"]
+        LIB["lib/requests.js<br/><i>mapeo API → UI, estados, formato CLP</i>"]
+        API["api/apiClient.js<br/><i>Axios + Bearer desde sessionStorage</i>"]
+    end
+
+    APP --> PR --> PAGES
+    APP --> LG
+    LG --> OIDC
+    LG --> RO
+    DR --> PD
+    DA --> AP
+    DA --> RP
+    PAGES --> SB
+    PAGES --> HK
+    PAGES --> LIB
+    PD & AP & RP & PAGES --> API
+    OIDC --> COG["Amazon Cognito"]
+    RO --> COG
+    API --> GW["API Gateway<br/>(único backend)"]
 ```
 
-El frontend nunca habla directo con los microservicios: todo pasa por API Gateway, que valida el JWT (firma, issuer, audience) antes de rutear la petición al backend correspondiente. Cada microservicio vuelve a validar el token de forma independiente (defensa en profundidad) y aplica control de acceso por rol leyendo el claim `cognito:groups`.
+## Decisiones
 
-## Stack tecnológico
-
-**Frontend**
-- React + Vite
-- `react-oidc-context` / `oidc-client-ts` — login vía Cognito Hosted UI (Authorization Code + PKCE)
-- `amazon-cognito-identity-js` — registro propio con selección de rol
-- React Router, Axios
-
-**Backend** (2 microservicios independientes)
-- Java 21 + Spring Boot 3
-- Spring Security (OAuth2 Resource Server) — validación de JWT
-- Spring Data JPA + PostgreSQL (Supabase) — `ms-goldenoddjobs-solicitudes`
-- AWS SDK v2 (DynamoDB Enhanced Client + Cognito Identity Provider) — `ms-goldenoddjobs-usuarios`
-
-**Identidad**
-- Amazon Cognito — User Pool, Groups (SOLICITANTE / DESARROLLADOR / ADMIN), App Client tipo SPA
-
-**Infraestructura (AWS)**
-- VPC propia con subred pública + Internet Gateway
-- EC2 (Amazon Linux 2023) + Docker Compose
-- API Gateway (HTTP API) — JWT Authorizer, CORS, rutas hacia los microservicios
-- Desplegado sobre AWS Academy Learner Lab
-
-## Estructura de repos
-
-| Repo | Contenido |
-|---|---|
-| `frontend-golden-oddjobs` | SPA en React |
-| `ms-goldenoddjobs-solicitudes` | Microservicio de solicitudes y postulaciones (Supabase). Incluye `infra/` con el `docker-compose.yml` que levanta ambos microservicios |
-| `ms-goldenoddjobs-usuarios` | Microservicio de perfil de usuario (DynamoDB) y asignación de rol post-registro |
-
-## Endpoints principales
-
-| Método | Ruta | Rol requerido | Servicio |
-|---|---|---|---|
-| POST | `/api/solicitudes` | SOLICITANTE | solicitudes |
-| GET | `/api/solicitudes/disponibles` | DESARROLLADOR | solicitudes |
-| POST | `/api/solicitudes/{id}/postulaciones` | DESARROLLADOR | solicitudes |
-| GET | `/api/admin/solicitudes` | ADMIN | solicitudes |
-| GET | `/api/usuarios/perfil` | Cualquier rol autenticado | usuarios |
-| POST | `/api/auth/asignar-grupo` | Público (uso interno, justo después del registro) | usuarios |
-
-## Seguridad
-
-- Login mediante OAuth 2.0 / OpenID Connect, flujo **Authorization Code con PKCE**.
-- El backend valida el JWT recibido: firma, expiración, issuer y **audience** — los access token de Cognito no traen `aud`, así que se valida el claim `client_id` en su lugar.
-- Control de acceso por rol vía el claim `cognito:groups`, mapeado a `ROLE_<GRUPO>` de Spring Security.
-- El endpoint `/api/auth/asignar-grupo` es público a propósito (se llama antes de que exista sesión), pero solo permite asignar SOLICITANTE o DESARROLLADOR — nunca ADMIN.
+- **Solo API Gateway.** `apiClient` apunta a `VITE_API_BASE_URL`. El front no conoce IPs de EC2 ni nombres de Lambdas.
+- **Token por petición.** El interceptor lee el access token desde `sessionStorage` en cada request. Así se evitan los `401` que aparecían al recargar, cuando los componentes pedían datos antes de que la sesión se adjuntara.
+- **Sin polling constante.** Después de crear, aceptar, entregar, pagar o pedir un informe, `useFollowUps` refresca a los 3, 8 y 15 s. Además hay un botón "Actualizar".
+- **El backend manda.** Ocultar un botón es solo una comodidad: cada endpoint vuelve a validar el rol y el estado.
+- **Un solo mapeo de nombres.** La API usa campos en español (`titulo`, `estado`) y `lib/requests.js` los traduce una única vez.
 
 ## Variables de entorno
 
-Cada componente trae su propio `.env.example` con las variables que necesita (Cognito, Supabase, credenciales de AWS, URLs de servicios). Ninguno de los `.env` reales se sube al repo — están excluidos vía `.gitignore`.
+Copia `.env.example` a `.env`:
 
-## Cómo levantar el proyecto
+| Variable | Ejemplo |
+|---|---|
+| `VITE_API_BASE_URL` | `https://<api-id>.execute-api.us-east-1.amazonaws.com` |
+| `VITE_COGNITO_AUTHORITY` | `https://cognito-idp.us-east-1.amazonaws.com/<user-pool-id>` |
+| `VITE_COGNITO_CLIENT_ID` | ID del app client (SPA, sin secreto) |
+| `VITE_COGNITO_DOMAIN`, `VITE_COGNITO_REDIRECT_URI`, `VITE_COGNITO_USER_POOL_ID` | Según `.env.example` |
+| `VITE_USUARIOS_SERVICE_URL` | La **misma URL del API Gateway**. La usa el registro para `POST /api/auth/asignar-grupo` |
 
-1. Clonar los 3 repos.
-2. Backend: copiar `.env.example` a `.env` en `infra/` con los datos reales (Cognito, Supabase, credenciales de AWS) y correr `docker-compose up --build -d`.
-3. Frontend: copiar `.env.example` a `.env` con la URL del API Gateway y los datos de Cognito, luego `npm install && npm run dev`.
+En Vercel se configuran las mismas variables en **Settings → Environment Variables**. Ninguna es secreta: el app client de Cognito es público y usa PKCE.
 
+## Correr y desplegar
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm run build
+```
+
+- Vercel despliega cada push a `main`. `vercel.json` reescribe todas las rutas a `index.html` para que funcionen las rutas del SPA.
+- `.github/workflows/ci.yml` verifica que el build compile.
+
+## Tarjetas de prueba
+
+| Tarjeta | Resultado |
+|---|---|
+| `4242 4242 4242 4242` | Aprobada |
+| `4000 0000 0000 0002` | Rechazada |

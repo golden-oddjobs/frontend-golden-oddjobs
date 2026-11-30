@@ -3,6 +3,7 @@ import { useAuth } from 'react-oidc-context';
 import apiClient from '../api/apiClient';
 import { fullSignOut } from '../auth/cognitoLogout';
 import DashboardLayout from '../components/DashboardLayout';
+import AuditPanel from '../components/AuditPanel';
 import ReportsPanel from '../components/ReportsPanel';
 
 export default function DashboardAdmin() {
@@ -25,6 +26,7 @@ export default function DashboardAdmin() {
         <p className="font-display text-5xl font-semibold text-navy">{requests.length}</p>
       </div>
       <ReportsPanel />
+      <AuditPanel />
     </DashboardLayout>
   );
 }

@@ -3,6 +3,7 @@ dist/
 .env
 .DS_Store
 *.log
+vite.config.js.timestamp-*
 
-# Llaves SSH de AWS: nunca al repo
+# AWS SSH keys
 *.pem
